@@ -114,6 +114,47 @@ pub enum Status {
 	Exited,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionMode {
+	NativeCosmic,
+	RegolithSway,
+}
+
+fn session_mode(xdg_current_desktop: Option<&str>) -> SessionMode {
+	match xdg_current_desktop {
+		Some("Regolith-Wayland:COSMIC:sway") => SessionMode::RegolithSway,
+		_ => SessionMode::NativeCosmic,
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::{SessionMode, session_mode};
+
+	#[test]
+	fn selects_native_cosmic_for_native_desktop() {
+		assert_eq!(session_mode(Some("COSMIC")), SessionMode::NativeCosmic);
+	}
+
+	#[test]
+	fn selects_regolith_sway_for_regolith_desktop() {
+		assert_eq!(
+			session_mode(Some("Regolith-Wayland:COSMIC:sway")),
+			SessionMode::RegolithSway
+		);
+	}
+
+	#[test]
+	fn defaults_to_native_cosmic_for_missing_or_other_desktop() {
+		assert_eq!(session_mode(None), SessionMode::NativeCosmic);
+		assert_eq!(session_mode(Some("GNOME")), SessionMode::NativeCosmic);
+		assert_eq!(
+			session_mode(Some("Regolith-Wayland:sway")),
+			SessionMode::NativeCosmic
+		);
+	}
+}
+
 async fn start(
 	session_tx: Sender<SessionRequest>,
 	session_rx: &mut Receiver<SessionRequest>,
@@ -154,6 +195,8 @@ async fn start(
 		"got environmental variables from cosmic-comp: {:?}",
 		env_vars
 	);
+	let session_mode = session_mode(env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
+	info!(?session_mode, "selected cosmic-session runtime mode");
 
 	// now that cosmic-comp is ready, set XDG_SESSION_TYPE=wayland for new processes
 	env_vars.push(("XDG_SESSION_TYPE".to_string(), "wayland".to_string()));
@@ -283,73 +326,77 @@ async fn start(
 		panel_notifications_fd.as_raw_fd().to_string(),
 	));
 
-	let panel_key = Arc::new(Mutex::new(None));
-	let notif_key = Arc::new(Mutex::new(None));
+	if session_mode == SessionMode::RegolithSway {
+		info!("Regolith/Sway mode: skipping native COSMIC UI and idle components");
+	} else {
+		let panel_key = Arc::new(Mutex::new(None));
+		let notif_key = Arc::new(Mutex::new(None));
 
-	let notifications_span = info_span!(parent: None, "cosmic-notifications");
-	let panel_span = info_span!(parent: None, "cosmic-panel");
+		let notifications_span = info_span!(parent: None, "cosmic-notifications");
+		let panel_span = info_span!(parent: None, "cosmic-panel");
 
-	let mut guard = notif_key.lock().await;
-	*guard = Some(
-		process_manager
-			.start(notifications_process(
-				notifications_span.clone(),
-				"cosmic-notifications",
-				notif_key.clone(),
-				daemon_env_vars.clone(),
-				daemon_notifications_fd,
-				panel_span.clone(),
-				"cosmic-panel",
-				panel_key.clone(),
-				panel_env_vars.clone(),
-			))
-			.await
-			.expect("failed to start notifications daemon"),
-	);
-	drop(guard);
+		let mut guard = notif_key.lock().await;
+		*guard = Some(
+			process_manager
+				.start(notifications_process(
+					notifications_span.clone(),
+					"cosmic-notifications",
+					notif_key.clone(),
+					daemon_env_vars.clone(),
+					daemon_notifications_fd,
+					panel_span.clone(),
+					"cosmic-panel",
+					panel_key.clone(),
+					panel_env_vars.clone(),
+				))
+				.await
+				.expect("failed to start notifications daemon"),
+		);
+		drop(guard);
 
-	let mut guard = panel_key.lock().await;
-	*guard = Some(
-		process_manager
-			.start(notifications_process(
-				panel_span,
-				"cosmic-panel",
-				panel_key.clone(),
-				panel_env_vars,
-				panel_notifications_fd,
-				notifications_span,
-				"cosmic-notifications",
-				notif_key,
-				daemon_env_vars,
-			))
-			.await
-			.expect("failed to start panel"),
-	);
-	drop(guard);
+		let mut guard = panel_key.lock().await;
+		*guard = Some(
+			process_manager
+				.start(notifications_process(
+					panel_span,
+					"cosmic-panel",
+					panel_key.clone(),
+					panel_env_vars,
+					panel_notifications_fd,
+					notifications_span,
+					"cosmic-notifications",
+					notif_key,
+					daemon_env_vars,
+				))
+				.await
+				.expect("failed to start panel"),
+		);
+		drop(guard);
 
-	let span = info_span!(parent: None, "cosmic-app-library");
-	start_component("cosmic-app-library", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-app-library");
+		start_component("cosmic-app-library", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-launcher");
-	start_component("cosmic-launcher", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-launcher");
+		start_component("cosmic-launcher", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-workspaces");
-	start_component("cosmic-workspaces", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-workspaces");
+		start_component("cosmic-workspaces", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-osd");
-	start_component("cosmic-osd", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-osd");
+		start_component("cosmic-osd", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-bg");
-	start_component("cosmic-bg", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-bg");
+		start_component("cosmic-bg", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-greeter");
-	start_component("cosmic-greeter", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-greeter");
+		start_component("cosmic-greeter", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-files-applet");
-	start_component("cosmic-files-applet", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-files-applet");
+		start_component("cosmic-files-applet", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-idle");
-	start_component("cosmic-idle", span, &process_manager, &env_vars).await;
+		let span = info_span!(parent: None, "cosmic-idle");
+		start_component("cosmic-idle", span, &process_manager, &env_vars).await;
+	}
 
 	#[cfg(feature = "autostart")]
 	if !*is_systemd_used() {
