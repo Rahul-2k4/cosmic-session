@@ -2,14 +2,33 @@
 
 export DESTDIR = debian/cosmic-session
 
+# Prefer the repository toolchain when building through sudo.  Keep CARGO
+# overridable for builders that provide their own cargo wrapper or toolchain.
+RUST_TOOLCHAIN := $(shell sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml 2>/dev/null)
+ifeq ($(origin CARGO), undefined)
+SUDO_USER_HOME := $(shell \
+	if test -n "$$SUDO_USER"; then \
+		getent passwd "$$SUDO_USER" 2>/dev/null | cut -d: -f6; \
+	fi)
+USER_RUSTUP := $(if $(SUDO_USER_HOME),$(SUDO_USER_HOME)/.cargo/bin/rustup)
+USER_TOOLCHAIN := $(shell \
+	if test -n "$$SUDO_USER" && command -v sudo >/dev/null 2>&1 && \
+		test -x "$(USER_RUSTUP)" && test -n "$(RUST_TOOLCHAIN)"; then \
+		sudo -u "$$SUDO_USER" -H RUSTUP_HOME="$(SUDO_USER_HOME)/.rustup" \
+			"$(USER_RUSTUP)" toolchain list 2>/dev/null | \
+			sed -n 's/^$(RUST_TOOLCHAIN)\([[:space:]].*\)*/$(RUST_TOOLCHAIN)/p' | head -n 1; \
+	fi)
+CARGO := $(if $(USER_TOOLCHAIN),PATH="$(SUDO_USER_HOME)/.cargo/bin:$$PATH" RUSTUP_TOOLCHAIN="$(USER_TOOLCHAIN)" $(USER_RUSTUP) run $(USER_TOOLCHAIN) cargo,cargo)
+endif
+
 %:
 	dh $@
 
 override_dh_auto_clean:
-	ischroot || just vendor
+	ischroot || just cargo='$(CARGO)' vendor
 
 override_dh_auto_build:
-	test -e vendor.tar && just build-vendored || just
+	test -e vendor.tar && just cargo='$(CARGO)' build-vendored || just cargo='$(CARGO)'
 
 override_dh_auto_install:
-	just rootdir=$(DESTDIR) install
+	just cargo='$(CARGO)' rootdir=$(DESTDIR) install
