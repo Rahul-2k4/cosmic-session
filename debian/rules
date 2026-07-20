@@ -2,24 +2,26 @@
 
 export DESTDIR = debian/cosmic-session
 
-# Prefer the repository toolchain when building through sudo.  Keep CARGO
-# overridable for builders that provide their own cargo wrapper or toolchain.
-RUST_TOOLCHAIN := $(shell sed -n 's/^channel = "\([^"]*\)".*/\1/p' rust-toolchain.toml 2>/dev/null)
+# Prefer the repository toolchain when available. Keep CARGO overridable for
+# builders that provide their own cargo wrapper or toolchain.
+RUST_TOOLCHAIN := $(shell sed -n 's/^channel = "\([^\"]*\)".*/\1/p' rust-toolchain.toml 2>/dev/null)
+RUSTUP := $(shell command -v rustup 2>/dev/null)
+RUSTC_RESOLVED := $(shell \
+	if test -n "$(RUSTUP)" && test -n "$(RUST_TOOLCHAIN)"; then \
+		"$(RUSTUP)" which --toolchain "$(RUST_TOOLCHAIN)" rustc 2>/dev/null; \
+	fi)
 ifeq ($(origin CARGO), undefined)
-SUDO_USER_HOME := $(shell \
-	if test -n "$$SUDO_USER"; then \
-		getent passwd "$$SUDO_USER" 2>/dev/null | cut -d: -f6; \
-	fi)
-USER_RUSTUP := $(if $(SUDO_USER_HOME),$(SUDO_USER_HOME)/.cargo/bin/rustup)
-USER_TOOLCHAIN := $(shell \
-	if test -n "$$SUDO_USER" && command -v sudo >/dev/null 2>&1 && \
-		test -x "$(USER_RUSTUP)" && test -n "$(RUST_TOOLCHAIN)"; then \
-		sudo -u "$$SUDO_USER" -H RUSTUP_HOME="$(SUDO_USER_HOME)/.rustup" \
-			"$(USER_RUSTUP)" toolchain list 2>/dev/null | \
-			sed -n 's/^$(RUST_TOOLCHAIN)\([[:space:]].*\)*/$(RUST_TOOLCHAIN)/p' | head -n 1; \
-	fi)
-CARGO := $(if $(USER_TOOLCHAIN),PATH="$(SUDO_USER_HOME)/.cargo/bin:$$PATH" RUSTUP_TOOLCHAIN="$(USER_TOOLCHAIN)" $(USER_RUSTUP) run $(USER_TOOLCHAIN) cargo,cargo)
+CARGO := $(if $(RUSTC_RESOLVED),$(RUSTUP) run $(RUST_TOOLCHAIN) cargo,cargo)
 endif
+
+ifeq ($(origin RUSTC), undefined)
+RUSTC := $(RUSTC_RESOLVED)
+endif
+ifneq ($(strip $(RUSTC)),)
+export RUSTC
+endif
+unexport RUSTC_WRAPPER
+unexport RUSTC_WORKSPACE_WRAPPER
 
 %:
 	dh $@
