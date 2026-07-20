@@ -12,6 +12,10 @@ cat >"$tmp/bin/rustup" <<'EOF'
 #!/bin/sh
 set -eu
 printf '%s\n' "$*" >>"$RUSTUP_LOG"
+if [ "${EXPECT_RUSTUP_ENV-}" = 1 ]; then
+    [ "${RUSTUP_HOME-}" = "$EXPECTED_RUSTUP_HOME" ]
+    [ "${CARGO_HOME-}" = "$EXPECTED_CARGO_HOME" ]
+fi
 if [ "$#" -eq 4 ] && [ "$1" = which ] && [ "$2" = --toolchain ] && [ "$3" = 1.93.0 ] && [ "$4" = rustc ]; then
     printf '%s\n' "$RUSTC_PATH"
     exit 0
@@ -28,7 +32,11 @@ cat >"$tmp/bin/just" <<'EOF'
     printf 'ARGS=%s\n' "$*"
 } >>"$JUST_LOG"
 EOF
-chmod +x "$tmp/bin/rustup" "$tmp/bin/just"
+cat >"$tmp/bin/ischroot" <<'EOF'
+#!/bin/sh
+exit 1
+EOF
+chmod +x "$tmp/bin/rustup" "$tmp/bin/just" "$tmp/bin/ischroot"
 
 export PATH="$tmp/bin:/usr/bin:/bin"
 export RUSTUP_LOG="$tmp/rustup.log"
@@ -58,19 +66,21 @@ exit 2
 EOF
 chmod +x "$tmp/sanitized-bin/getent"
 export SANITIZED_HOME="$tmp/build-user"
+export EXPECTED_RUSTUP_HOME="$SANITIZED_HOME/.rustup"
+export EXPECTED_CARGO_HOME="$SANITIZED_HOME/.cargo"
 sanitized=$(env -u HOME -u RUSTC -u SUDO_USER -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
-    SUDO_USER=fixture-user PATH="$tmp/sanitized-bin:/usr/bin:/bin" \
+    SUDO_USER=fixture-user EXPECT_RUSTUP_ENV=1 PATH="$tmp/sanitized-bin:/usr/bin:/bin" \
     make -f "$root/debian/rules" -pn 2>&1)
 printf '%s\n' "$sanitized" | grep -F "RUSTC := $RUSTC_PATH" >/dev/null
-printf '%s\n' "$sanitized" | grep -F "CARGO := $tmp/build-user/.cargo/bin/rustup run 1.93.0 cargo" >/dev/null
+printf '%s\n' "$sanitized" | grep -F "CARGO := RUSTUP_HOME=$tmp/build-user/.rustup CARGO_HOME=$tmp/build-user/.cargo $tmp/build-user/.cargo/bin/rustup run 1.93.0 cargo" >/dev/null
 grep -F -- 'which --toolchain 1.93.0 rustc' "$RUSTUP_LOG" >/dev/null
 
 : >"$JUST_LOG"
 env -u HOME -u RUSTC -u SUDO_USER -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
-    SUDO_USER=fixture-user PATH="$tmp/sanitized-bin:/usr/bin:/bin" \
+    SUDO_USER=fixture-user EXPECT_RUSTUP_ENV=1 PATH="$tmp/sanitized-bin:/usr/bin:/bin" \
     make -f "$root/debian/rules" override_dh_auto_install
 grep -F "RUSTC=$RUSTC_PATH" "$JUST_LOG" >/dev/null
-grep -F "ARGS=cargo=$tmp/build-user/.cargo/bin/rustup run 1.93.0 cargo rootdir=debian/cosmic-session install" "$JUST_LOG" >/dev/null
+grep -F "ARGS=cargo=RUSTUP_HOME=$tmp/build-user/.rustup CARGO_HOME=$tmp/build-user/.cargo $tmp/build-user/.cargo/bin/rustup run 1.93.0 cargo rootdir=debian/cosmic-session install" "$JUST_LOG" >/dev/null
 
 : >"$JUST_LOG"
 env -u SUDO_USER RUSTC_WRAPPER=/bad/wrapper RUSTC_WORKSPACE_WRAPPER=/bad/wrapper \
@@ -87,6 +97,14 @@ grep -F 'RUSTC_WORKSPACE_WRAPPER=unset' "$JUST_LOG" >/dev/null
 grep -F "ARGS=cargo=$tmp/bin/rustup run 1.93.0 cargo vendor" "$JUST_LOG" >/dev/null
 grep -F "ARGS=cargo=$tmp/bin/rustup run 1.93.0 cargo build-vendored" "$JUST_LOG" >/dev/null
 grep -F "ARGS=cargo=$tmp/bin/rustup run 1.93.0 cargo rootdir=debian/cosmic-session install" "$JUST_LOG" >/dev/null
+
+rm -f "$tmp/cwd/vendor.tar"
+: >"$JUST_LOG"
+env -u SUDO_USER -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
+    make -f "$root/debian/rules" override_dh_auto_build
+grep -F "ARGS=cargo=$tmp/bin/rustup run 1.93.0 cargo" "$JUST_LOG" >/dev/null
+! grep -F 'build-vendored' "$JUST_LOG" >/dev/null
+: >"$tmp/cwd/vendor.tar"
 
 explicit=$(env -u SUDO_USER -u RUSTC_WRAPPER -u RUSTC_WORKSPACE_WRAPPER \
     RUSTC=/custom/compiler make -f "$root/debian/rules" -pn 2>&1)

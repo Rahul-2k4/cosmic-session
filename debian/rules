@@ -14,12 +14,13 @@ RUSTUP := $(shell \
 	if test -n "$(BUILD_USER_HOME)" && test -x "$(BUILD_USER_HOME)/.cargo/bin/rustup"; then \
 		printf '%s\n' "$(BUILD_USER_HOME)/.cargo/bin/rustup"; \
 	fi)
+RUSTUP_ENV := $(if $(filter $(BUILD_USER_HOME)/.cargo/bin/rustup,$(RUSTUP)),RUSTUP_HOME=$(BUILD_USER_HOME)/.rustup CARGO_HOME=$(BUILD_USER_HOME)/.cargo,)
 RUSTC_RESOLVED := $(shell \
 	if test -n "$(RUSTUP)" && test -n "$(RUST_TOOLCHAIN)"; then \
-		"$(RUSTUP)" which --toolchain "$(RUST_TOOLCHAIN)" rustc 2>/dev/null; \
+		$(if $(RUSTUP_ENV),$(RUSTUP_ENV) ,)"$(RUSTUP)" which --toolchain "$(RUST_TOOLCHAIN)" rustc 2>/dev/null; \
 	fi)
 ifeq ($(origin CARGO), undefined)
-CARGO := $(if $(RUSTC_RESOLVED),$(RUSTUP) run $(RUST_TOOLCHAIN) cargo,cargo)
+CARGO := $(if $(RUSTC_RESOLVED),$(if $(RUSTUP_ENV),$(RUSTUP_ENV) ,)$(RUSTUP) run $(RUST_TOOLCHAIN) cargo,cargo)
 endif
 
 ifeq ($(origin RUSTC), undefined)
