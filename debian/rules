@@ -7,7 +7,16 @@ export DESTDIR = debian/cosmic-session
 RULES_FILE := $(abspath $(lastword $(MAKEFILE_LIST)))
 PROJECT_ROOT := $(abspath $(dir $(RULES_FILE))/..)
 RUST_TOOLCHAIN := $(shell sed -n 's/^channel = "\([^\"]*\)".*/\1/p' "$(PROJECT_ROOT)/rust-toolchain.toml" 2>/dev/null)
-BUILD_USER := $(shell if test -n "$$SUDO_USER"; then printf '%s\n' "$$SUDO_USER"; else id -un 2>/dev/null; fi)
+BUILD_USER := $(shell \
+	if test -n "$$SUDO_USER" && test "$$SUDO_USER" != root; then \
+		printf '%s\n' "$$SUDO_USER"; \
+	elif test -n "$$USER" && test "$$USER" != root; then \
+		printf '%s\n' "$$USER"; \
+	elif test -n "$$LOGNAME" && test "$$LOGNAME" != root; then \
+		printf '%s\n' "$$LOGNAME"; \
+	else \
+		id -un 2>/dev/null; \
+	fi)
 BUILD_USER_HOME := $(shell getent passwd "$(BUILD_USER)" 2>/dev/null | cut -d: -f6)
 RUSTUP := $(shell \
 	command -v rustup 2>/dev/null || \
@@ -19,8 +28,8 @@ RUSTC_RESOLVED := $(shell \
 	if test -n "$(RUSTUP)" && test -n "$(RUST_TOOLCHAIN)"; then \
 		$(if $(RUSTUP_ENV),$(RUSTUP_ENV) ,)"$(RUSTUP)" which --toolchain "$(RUST_TOOLCHAIN)" rustc 2>/dev/null; \
 	fi)
-ifeq ($(origin CARGO), undefined)
-CARGO := $(if $(RUSTC_RESOLVED),$(if $(RUSTUP_ENV),$(RUSTUP_ENV) ,)$(RUSTUP) run $(RUST_TOOLCHAIN) cargo,cargo)
+ifeq ($(strip $(CARGO)),)
+override CARGO := $(if $(RUSTC_RESOLVED),$(if $(RUSTUP_ENV),$(RUSTUP_ENV) ,)$(RUSTUP) run $(RUST_TOOLCHAIN) cargo,cargo)
 endif
 
 ifeq ($(origin RUSTC), undefined)
@@ -39,7 +48,11 @@ override_dh_auto_clean:
 	ischroot || just cargo='$(CARGO)' vendor
 
 override_dh_auto_build:
-	test -e vendor.tar && just cargo='$(CARGO)' build-vendored || just cargo='$(CARGO)'
+	if test -e vendor.tar; then \
+		just cargo='$(CARGO)' build-vendored; \
+	else \
+		just cargo='$(CARGO)'; \
+	fi
 
 override_dh_auto_install:
 	just cargo='$(CARGO)' rootdir=$(DESTDIR) install
