@@ -333,9 +333,6 @@ async fn start(
 	let span = info_span!(parent: None, "cosmic-launcher");
 	start_component("cosmic-launcher", span, &process_manager, &env_vars).await;
 
-	let span = info_span!(parent: None, "cosmic-workspaces");
-	start_component("cosmic-workspaces", span, &process_manager, &env_vars).await;
-
 	let span = info_span!(parent: None, "cosmic-osd");
 	start_component("cosmic-osd", span, &process_manager, &env_vars).await;
 

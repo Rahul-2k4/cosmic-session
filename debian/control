@@ -31,7 +31,6 @@ Depends:
   cosmic-screenshot,
   cosmic-settings,
   cosmic-settings-daemon,
-  cosmic-workspaces,
   fonts-open-sans,
   gnome-keyring,
   libsecret-1-0,
