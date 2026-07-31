@@ -1,0 +1,28 @@
+.TH START-COSMIC 1 "2026-07-31" "cosmic-session 1.0.0" "User Commands"
+.SH NAME
+start-cosmic \- prepare and start a COSMIC desktop session
+.SH SYNOPSIS
+.B start-cosmic
+.RI [ option ]
+.SH DESCRIPTION
+.B start-cosmic
+prepares the environment for a COSMIC Wayland desktop session, including the
+COSMIC desktop and session-type environment variables, and then starts
+.BR cosmic-session (1).
+.PP
+When invoked without the internal login-shell marker, the script uses the
+user's login shell when the
+.B SHELL
+environment variable is set.  If no D-Bus session bus address is present, it
+starts the session through
+.BR dbus-run-session (1).
+.SH OPTIONS
+The
+.B --in-login-shell
+argument is used internally when the script re-execs itself through the user's
+login shell.  It is not normally needed when starting a session.
+.SH SEE ALSO
+.BR cosmic-session (1),
+.BR dbus-run-session (1)
+.SH AUTHOR
+System76

@@ -1,0 +1,18 @@
+.TH COSMIC-SESSION 1 "2026-07-31" "cosmic-session 1.0.0" "User Commands"
+.SH NAME
+cosmic-session \- start the COSMIC desktop session
+.SH SYNOPSIS
+.B cosmic-session
+.RI [ compositor ]
+.RI [ argument ... ]
+.SH DESCRIPTION
+.B cosmic-session
+starts the COSMIC compositor and the user-session components for a COSMIC
+Wayland desktop session.  When no compositor is specified, it starts
+.BR cosmic-comp (1).
+.PP
+Additional arguments are passed to the selected compositor.
+.SH SEE ALSO
+.BR start-cosmic (1)
+.SH AUTHOR
+System76

@@ -46,4 +46,6 @@ Recommends:
   cosmic-wallpapers,
   orca,
   system-config-printer,
-Description: The session for the COSMIC desktop
+Description: session manager for the COSMIC desktop environment
+ The cosmic-session package starts the COSMIC compositor and the user-session
+ components needed for a COSMIC Wayland desktop session.
