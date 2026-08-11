@@ -105,7 +105,8 @@ pub fn run_compositor(
 	// Create a pair of unix sockets - one for us (session),
 	// one for the compositor (comp)
 	let (session, comp) = UnixStream::pair().wrap_err("failed to create pair of unix sockets")?;
-	let (mut session_rx, _session_tx) = session.into_split();
+	let (session_rx, _session_tx) = session.into_split();
+	let (compositor_exit_tx, compositor_exit_rx) = mpsc::channel(1);
 	// Convert our compositor socket to a non-blocking file descriptor.
 	let comp = {
 		let std_stream = comp
@@ -128,8 +129,10 @@ pub fn run_compositor(
 					.with_env([("COSMIC_SESSION_SOCK", comp.as_raw_fd().to_string())])
 					.with_on_exit(move |pman, _, err_code, _will_restart| {
 						let session_dbus_tx = session_dbus_tx.clone();
+						let compositor_exit_tx = compositor_exit_tx.clone();
 						async move {
 							pman.stop();
+							_ = compositor_exit_tx.send(()).await;
 							if err_code == Some(0) {
 								info!("cosmic-comp exited successfully");
 								session_dbus_tx.send(SessionRequest::Exit).await.unwrap();
@@ -145,26 +148,69 @@ pub fn run_compositor(
 			)
 			.await
 			.expect("failed to launch compositor");
-		// Create a new state object for IPC purposes.
-		let mut ipc_state = IpcState {
-			env_tx: Some(env_tx),
-			..IpcState::default()
-		};
-		loop {
-			tokio::select! {
-				/*
-				exit = receive_event(&mut rx) => if exit.is_none() {
-					break;
-				},
-				*/
-				// Receive IPC messages from the process,
-				// exiting the loop if IPC errors.
-				result = receive_ipc(&mut ipc_state, &mut session_rx) => if let Err(err) = result {
-					error!("failed to receive IPC: {:?}", err);
-					break;
-				},
-			}
-		}
-		Result::<()>::Ok(())
+		run_compositor_ipc_loop(session_rx, compositor_exit_rx, env_tx, None).await
 	}))
+}
+
+async fn run_compositor_ipc_loop(
+	mut session_rx: OwnedReadHalf,
+	mut compositor_exit_rx: mpsc::Receiver<()>,
+	env_tx: oneshot::Sender<HashMap<String, String>>,
+	ready_tx: Option<oneshot::Sender<()>>,
+) -> Result<()> {
+	let mut ipc_state = IpcState {
+		env_tx: Some(env_tx),
+		..IpcState::default()
+	};
+	let mut ready_tx = ready_tx;
+	loop {
+		tokio::select! {
+			_ = compositor_exit_rx.recv() => break,
+			result = receive_ipc_with_readiness(&mut ipc_state, &mut session_rx, &mut ready_tx) => if let Err(err) = result {
+				error!("failed to receive IPC: {:?}", err);
+				break;
+			},
+		}
+	}
+	Result::<()>::Ok(())
+}
+
+async fn receive_ipc_with_readiness(
+	state: &mut IpcState,
+	rx: &mut OwnedReadHalf,
+	ready_tx: &mut Option<oneshot::Sender<()>>,
+) -> Result<()> {
+	if let Some(ready_tx) = ready_tx.take() {
+		_ = ready_tx.send(());
+	}
+	receive_ipc(state, rx).await
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+	use std::time::Duration;
+
+	#[tokio::test]
+	async fn compositor_exit_terminates_session_loop() {
+		let (session, _compositor) = UnixStream::pair().unwrap();
+		let (session_rx, _) = session.into_split();
+		let (exit_tx, exit_rx) = mpsc::channel(1);
+		let (env_tx, _env_rx) = oneshot::channel();
+		let (ready_tx, ready_rx) = oneshot::channel();
+		let loop_task = tokio::spawn(run_compositor_ipc_loop(
+			session_rx,
+			exit_rx,
+			env_tx,
+			Some(ready_tx),
+		));
+
+		ready_rx.await.unwrap();
+		exit_tx.send(()).await.unwrap();
+
+		let loop_result = tokio::time::timeout(Duration::from_secs(1), loop_task)
+			.await
+			.unwrap();
+		assert!(matches!(loop_result, Ok(Ok(()))));
+	}
 }
