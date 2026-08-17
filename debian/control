@@ -48,3 +48,4 @@ Recommends:
   orca,
   system-config-printer,
 Description: The session for the COSMIC desktop
+ A session for the COSMIC desktop environment on Wayland.
