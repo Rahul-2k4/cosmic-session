@@ -47,3 +47,4 @@ Recommends:
   orca,
   system-config-printer,
 Description: The session for the COSMIC desktop
+ This package provides the COSMIC desktop session environment.
